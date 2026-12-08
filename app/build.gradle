@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.david.solotrainer'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.david.solotrainer'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        // Fixed key committed to the repo so each new build installs over the last one.
+        shared {
+            storeFile file('solotrainer.keystore')
+            storePassword 'solotrainer'
+            keyAlias 'solotrainer'
+            keyPassword 'solotrainer'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.shared
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.shared
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
