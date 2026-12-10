@@ -21,6 +21,7 @@ public class FretboardView extends View {
     public static final int COLOR_CHORD_TONE = Color.parseColor("#FB8C00");
     public static final int COLOR_TONIC = Color.parseColor("#1E88E5");
     public static final int COLOR_SCALE = Color.parseColor("#546E7A");
+    public static final int COLOR_CUE = Color.parseColor("#00E676");
 
     private int keyPc = 9;
     private boolean minor = true;
@@ -28,6 +29,10 @@ public class FretboardView extends View {
     private int position = -1;
     private int[] chordPcs = null;
     private int chordRoot = -1;
+    private boolean numberFromChord = true;
+    private int cuePc = -1;
+    private String cueLabel = null;
+    private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final float density;
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -55,6 +60,19 @@ public class FretboardView extends View {
     public void setScale(boolean pentatonic, int position) {
         this.pentatonic = pentatonic;
         this.position = position;
+        invalidate();
+    }
+
+    public void setNumberFromChord(boolean fromChord) {
+        this.numberFromChord = fromChord;
+        invalidate();
+    }
+
+    /** Flash a target note of the next chord (pc -1 = no cue). */
+    public void setCue(int pc, String label) {
+        if (pc == cuePc && (label == null ? cueLabel == null : label.equals(cueLabel))) return;
+        this.cuePc = pc;
+        this.cueLabel = label;
         invalidate();
     }
 
@@ -143,10 +161,12 @@ public class FretboardView extends View {
             for (int f = 0; f <= MAX_FRET; f++) {
                 int pc = (open + f) % 12;
                 boolean inChord = chord[pc];
-                if (!scale[pc] && !inChord) continue;
+                boolean isCue = pc == cuePc;
+                if (!scale[pc] && !inChord && !isCue) continue;
                 boolean inWindow = windows == null || inWindows(windows, f);
                 int col;
-                if (pc == chordRoot) col = COLOR_CHORD_ROOT;
+                if (isCue) col = COLOR_CUE;
+                else if (pc == chordRoot) col = COLOR_CHORD_ROOT;
                 else if (inChord) col = COLOR_CHORD_TONE;
                 else if (pc == keyPc) col = COLOR_TONIC;
                 else col = COLOR_SCALE;
@@ -155,14 +175,23 @@ public class FretboardView extends View {
                 fillPaint.setColor(col);
                 fillPaint.setAlpha(alpha);
                 c.drawCircle(x, y, radius, fillPaint);
-                if (!scale[pc]) {
+                if (isCue) {
+                    ringPaint.setStyle(Paint.Style.STROKE);
+                    ringPaint.setStrokeWidth(3 * density);
+                    ringPaint.setColor(Color.WHITE);
+                    ringPaint.setAlpha(alpha);
+                    c.drawCircle(x, y, radius + 2 * density, ringPaint);
+                } else if (!scale[pc]) {
                     // chord tone outside the solo scale: hollow ring look
                     fillPaint.setColor(Color.parseColor("#2B2118"));
                     fillPaint.setAlpha(alpha);
                     c.drawCircle(x, y, radius * 0.72f, fillPaint);
                 }
                 textPaint.setAlpha(alpha);
-                String label = MusicTheory.degreeLabel(keyPc, minor, pc);
+                String label = isCue && cueLabel != null ? cueLabel
+                        : (numberFromChord && chordRoot >= 0)
+                        ? MusicTheory.intervalLabel(chordRoot, pc)
+                        : MusicTheory.degreeLabel(keyPc, minor, pc);
                 c.drawText(label, x, y + textPaint.getTextSize() * 0.35f, textPaint);
             }
         }

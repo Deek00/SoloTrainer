@@ -49,6 +49,9 @@ public class MainActivity extends Activity {
     private int strumStyle = AudioEngine.STRUM_HALF;
     private boolean pentatonic = true;
     private int position = -1;
+    private boolean numberFromChord = true;
+    private int cueNote = 1;   // 0 off, 1 root, 2 third, 3 fifth
+    private int cueBeats = 1;  // how many beats before the change
     private final List<MusicTheory.Chord> chords = new ArrayList<>();
     private int selectedIdx = 0;
     private int playingIdx = -1;
@@ -128,6 +131,31 @@ public class MainActivity extends Activity {
         scaleRow.addView(positionSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         rebuildPositionSpinner();
         root.addView(scaleRow);
+
+        LinearLayout numRow = horizontal();
+        numRow.setGravity(Gravity.CENTER_VERTICAL);
+        numRow.addView(text("Numbers: ", 15, Color.WHITE, false));
+        Spinner numSpinner = spinner(new String[]{"From the chord playing (chord root = 1)", "From the key (key root = 1)"},
+                numberFromChord ? 0 : 1, i -> {
+                    boolean fromChord = i == 0;
+                    if (fromChord == numberFromChord) return;
+                    numberFromChord = fromChord;
+                    refreshFretboard();
+                });
+        numRow.addView(numSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(numRow);
+
+        LinearLayout cueRow = horizontal();
+        cueRow.setGravity(Gravity.CENTER_VERTICAL);
+        cueRow.addView(text("Flash next: ", 15, Color.WHITE, false));
+        Spinner cueSpinner = spinner(new String[]{"Off", "Root", "3rd", "5th"}, cueNote, i -> {
+            cueNote = i;
+            if (!playing) fretboard.setCue(-1, null);
+        });
+        cueRow.addView(cueSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Spinner cueTime = spinner(new String[]{"On the last beat", "Last 2 beats"}, cueBeats - 1, i -> cueBeats = i + 1);
+        cueRow.addView(cueTime, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(cueRow);
 
         root.addView(divider());
 
@@ -242,10 +270,11 @@ public class MainActivity extends Activity {
 
     private View legend() {
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        appendDot(sb, FretboardView.COLOR_CHORD_ROOT, "chord root   ");
+        appendDot(sb, FretboardView.COLOR_CHORD_ROOT, "chord root (1)   ");
         appendDot(sb, FretboardView.COLOR_CHORD_TONE, "chord tone   ");
-        appendDot(sb, FretboardView.COLOR_TONIC, "key root (1)   ");
-        appendDot(sb, FretboardView.COLOR_SCALE, "scale note");
+        appendDot(sb, FretboardView.COLOR_TONIC, "key root   ");
+        appendDot(sb, FretboardView.COLOR_SCALE, "scale note   ");
+        appendDot(sb, FretboardView.COLOR_CUE, "next chord (flashing)");
         TextView t = text("", 13, Color.parseColor("#CFD8DC"), false);
         t.setText(sb);
         t.setPadding(0, px(4), 0, px(2));
@@ -313,6 +342,7 @@ public class MainActivity extends Activity {
 
     private void refreshFretboard() {
         fretboard.setKey(keyPc, minor);
+        fretboard.setNumberFromChord(numberFromChord);
         fretboard.setScale(pentatonic, position);
         int idx = displayIdx();
         if (idx >= 0) {
@@ -486,6 +516,7 @@ public class MainActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updatePlayButton();
         showBeat(-1);
+        fretboard.setCue(-1, null);
         refreshFretboard();
     }
 
@@ -507,7 +538,9 @@ public class MainActivity extends Activity {
             AudioEngine.Song s = engine.getSong();
             long frames = engine.playedFrames();
             if (s != null && frames >= 0) {
-                long beat = (long) (frames / s.framesPerBeat());
+                double beatPos = frames / s.framesPerBeat();
+                long beat = (long) beatPos;
+                updateCue(s, beat, beatPos - beat);
                 if (beat != lastBeatShown) {
                     lastBeatShown = (int) beat;
                     int[] pos = s.position(beat);
@@ -526,6 +559,38 @@ public class MainActivity extends Activity {
             handler.postDelayed(this, 20);
         }
     };
+
+    /** Flash the chosen note of the upcoming chord during the last beat(s) before it starts. */
+    private void updateCue(AudioEngine.Song s, long beat, double frac) {
+        if (cueNote == 0 || chords.isEmpty()) {
+            fretboard.setCue(-1, null);
+            return;
+        }
+        int[] pos = s.position(beat);
+        int beatsLeft;
+        int nextIdx;
+        if (pos[0] < 0) {
+            beatsLeft = AudioEngine.COUNT_IN_BEATS - pos[1];
+            nextIdx = 0;
+        } else {
+            beatsLeft = s.chordBeats[pos[0]] - pos[1];
+            nextIdx = (pos[0] + 1) % s.chordBeats.length;
+        }
+        if (nextIdx >= chords.size() || beatsLeft > cueBeats) {
+            fretboard.setCue(-1, null);
+            return;
+        }
+        boolean on = ((int) (frac * 4)) % 2 == 0; // flashes twice per beat
+        if (!on) {
+            fretboard.setCue(-1, null);
+            return;
+        }
+        MusicTheory.Chord next = chords.get(nextIdx);
+        int[] pcs = MusicTheory.chordPcs(keyPc, minor, next);
+        int root = pcs[0];
+        int target = pcs[Math.min(cueNote - 1, pcs.length - 1)];
+        fretboard.setCue(target, MusicTheory.intervalLabel(root, target));
+    }
 
     private void showBeat(int b) {
         for (int i = 0; i < 4; i++) {
@@ -560,6 +625,9 @@ public class MainActivity extends Activity {
         strumStyle = p.getInt("strum", AudioEngine.STRUM_HALF);
         pentatonic = p.getBoolean("pent", true);
         position = p.getInt("position", -1);
+        numberFromChord = p.getBoolean("numChord", true);
+        cueNote = p.getInt("cueNote", 1);
+        cueBeats = p.getInt("cueBeats", 1);
         chords.clear();
         if (p.contains("prog")) {
             chords.addAll(MusicTheory.decode(p.getString("prog", "")));
@@ -579,6 +647,9 @@ public class MainActivity extends Activity {
                 .putInt("strum", strumStyle)
                 .putBoolean("pent", pentatonic)
                 .putInt("position", position)
+                .putBoolean("numChord", numberFromChord)
+                .putInt("cueNote", cueNote)
+                .putInt("cueBeats", cueBeats)
                 .putString("prog", MusicTheory.encode(chords))
                 .apply();
     }

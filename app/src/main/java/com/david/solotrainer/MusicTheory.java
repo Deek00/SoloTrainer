@@ -90,6 +90,12 @@ public final class MusicTheory {
 
     private static final String[] MAJOR_LABEL_REF = MAJ_LABEL;
 
+    /** Label of a pitch class as an interval above a chord root, e.g. "1", "b3", "5". */
+    public static String intervalLabel(int rootPc, int pc) {
+        int iv = ((pc - rootPc) % 12 + 12) % 12;
+        return MAJ_LABEL[iv];
+    }
+
     /** Pitch classes allowed in the solo scale: full key scale or its pentatonic. */
     public static boolean[] soloScale(int keyPc, boolean minor, boolean pentatonic) {
         boolean[] set = new boolean[12];
