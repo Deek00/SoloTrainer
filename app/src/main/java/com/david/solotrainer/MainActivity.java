@@ -42,11 +42,12 @@ public class MainActivity extends Activity {
 
     // state
     private int keyPc = 9;          // A
-    private boolean minor = true;
+    private int mode = MusicTheory.AEOLIAN;
     private int bpm = 80;
     private boolean metronome = true;
     private boolean countIn = true;
     private int strumStyle = AudioEngine.STRUM_HALF;
+    private boolean metal = false;
     private boolean pentatonic = true;
     private int position = -1;
     private boolean numberFromChord = true;
@@ -210,32 +211,12 @@ public class MainActivity extends Activity {
         LinearLayout strumRow = horizontal();
         strumRow.setGravity(Gravity.CENTER_VERTICAL);
         strumRow.addView(text("Strum: ", 15, Color.WHITE, false));
-        Spinner strumSpinner = spinner(new String[]{"Once per bar", "Beats 1 & 3", "Every beat"}, strumStyle, i -> {
+        Spinner strumSpinner = spinner(new String[]{"Once per bar", "Beats 1 & 3", "Every beat", "8th-note chugs"}, strumStyle, i -> {
             strumStyle = i;
             engine.strumStyle = i;
         });
         strumRow.addView(strumSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         root.addView(strumRow);
-
-        // --- Key
-        LinearLayout keyRow = horizontal();
-        keyRow.setGravity(Gravity.CENTER_VERTICAL);
-        keyRow.addView(text("Key: ", 15, Color.WHITE, false));
-        Spinner keySpinner = spinner(MusicTheory.KEY_NAMES, keyPc, i -> {
-            if (i == keyPc) return;
-            keyPc = i;
-            onKeyChanged();
-        });
-        keyRow.addView(keySpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Spinner modeSpinner = spinner(new String[]{"Major", "Minor"}, minor ? 1 : 0, i -> {
-            boolean m = i == 1;
-            if (m == minor) return;
-            minor = m;
-            onKeyChanged();
-        });
-        keyRow.addView(modeSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        root.addView(keyRow);
-        modeSpinnerRef = modeSpinner;
 
         root.addView(divider());
 
@@ -252,6 +233,40 @@ public class MainActivity extends Activity {
             refreshAll();
         }));
         root.addView(progHeader);
+
+        // --- Key + mode (part of the progression)
+        LinearLayout keyRow = horizontal();
+        keyRow.setGravity(Gravity.CENTER_VERTICAL);
+        keyRow.addView(text("Key: ", 15, Color.WHITE, false));
+        Spinner keySpinner = spinner(MusicTheory.KEY_NAMES, keyPc, i -> {
+            if (i == keyPc) return;
+            keyPc = i;
+            onKeyChanged();
+        });
+        keyRow.addView(keySpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2));
+        keyRow.addView(text("  Mode: ", 15, Color.WHITE, false));
+        Spinner modeSpinner = spinner(MusicTheory.MODE_NAMES, mode, i -> {
+            if (i == mode) return;
+            mode = i;
+            onKeyChanged();
+        });
+        keyRow.addView(modeSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 5));
+        root.addView(keyRow);
+        modeSpinnerRef = modeSpinner;
+
+        // --- Sound: clean chords or metal power chords
+        LinearLayout soundRow = horizontal();
+        soundRow.setGravity(Gravity.CENTER_VERTICAL);
+        soundRow.addView(text("Sound: ", 15, Color.WHITE, false));
+        Spinner soundSpinner = spinner(new String[]{"Clean strum (full chords)", "Metal (power chords: root + 5th)"}, metal ? 1 : 0, i -> {
+            boolean m = i == 1;
+            if (m == metal) return;
+            metal = m;
+            restartIfPlaying();
+            refreshAll();
+        });
+        soundRow.addView(soundSpinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(soundRow);
         TextView hint = text("Tap a chord to change its length, move or delete it.", 13, Color.parseColor("#9E9E9E"), false);
         root.addView(hint);
         chipRow = new FlowLayout(this);
@@ -310,7 +325,7 @@ public class MainActivity extends Activity {
     }
 
     private void scrollToPosition() {
-        List<int[]> w = MusicTheory.positionWindows(keyPc, minor, pentatonic, position, FretboardView.MAX_FRET);
+        List<int[]> w = MusicTheory.positionWindows(keyPc, mode, pentatonic, position, FretboardView.MAX_FRET);
         if (w == null || w.isEmpty()) return;
         int fret = w.get(0)[0];
         float cell = 54 * dp;
@@ -341,20 +356,21 @@ public class MainActivity extends Activity {
     }
 
     private void refreshFretboard() {
-        fretboard.setKey(keyPc, minor);
+        fretboard.setKey(keyPc, mode);
         fretboard.setNumberFromChord(numberFromChord);
         fretboard.setScale(pentatonic, position);
         int idx = displayIdx();
         if (idx >= 0) {
             MusicTheory.Chord c = chords.get(idx);
-            fretboard.setChord(MusicTheory.chordPcs(keyPc, minor, c), MusicTheory.rootPc(keyPc, minor, c));
-            nowText.setText(MusicTheory.chordName(keyPc, minor, c) + "   " + MusicTheory.roman(minor, c));
+            fretboard.setChord(metal ? MusicTheory.powerPcs(keyPc, mode, c) : MusicTheory.chordPcs(keyPc, mode, c),
+                    MusicTheory.rootPc(keyPc, mode, c));
+            nowText.setText(name(c) + "   " + MusicTheory.roman(mode, c));
             MusicTheory.Chord n = chords.get((idx + 1) % chords.size());
-            nextText.setText("Next: " + MusicTheory.chordName(keyPc, minor, n) + " (" + MusicTheory.roman(minor, n) + ")"
-                    + "    Key: " + MusicTheory.KEY_NAMES[keyPc] + (minor ? " minor" : " major"));
+            nextText.setText("Next: " + name(n) + " (" + MusicTheory.roman(mode, n) + ")"
+                    + "    Key: " + keyName());
         } else {
             fretboard.setChord(null, -1);
-            nowText.setText(MusicTheory.KEY_NAMES[keyPc] + (minor ? " minor" : " major"));
+            nowText.setText(keyName());
             nextText.setText("Add some chords below to build a progression");
         }
         highlightChips();
@@ -365,8 +381,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < chords.size(); i++) {
             final int idx = i;
             MusicTheory.Chord c = chords.get(i);
-            TextView chip = text(MusicTheory.chordName(keyPc, minor, c) + "\n"
-                    + MusicTheory.roman(minor, c) + " · " + c.bars + (c.bars == 1 ? " bar" : " bars"), 15, Color.WHITE, true);
+            TextView chip = text(name(c) + "\n"
+                    + MusicTheory.roman(mode, c) + " · " + c.bars + (c.bars == 1 ? " bar" : " bars"), 15, Color.WHITE, true);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(px(14), px(8), px(14), px(8));
             chip.setMinWidth(px(64));
@@ -395,7 +411,7 @@ public class MainActivity extends Activity {
             MusicTheory.Chord c = new MusicTheory.Chord(d, -1, 1);
             addRow.addView(addButton(c));
         }
-        if (minor) {
+        if (mode == MusicTheory.AEOLIAN || mode == MusicTheory.DORIAN) {
             // harmonic-minor style major V, very common in minor keys
             addRow.addView(addButton(new MusicTheory.Chord(4, MusicTheory.MAJ, 1)));
         }
@@ -404,7 +420,7 @@ public class MainActivity extends Activity {
     private View addButton(MusicTheory.Chord c) {
         Button b = new Button(this);
         b.setAllCaps(false);
-        b.setText(MusicTheory.chordName(keyPc, minor, c) + "\n" + MusicTheory.roman(minor, c));
+        b.setText(name(c) + "\n" + MusicTheory.roman(mode, c));
         b.setTextSize(14);
         b.setMinWidth(px(64));
         b.setOnClickListener(v -> {
@@ -465,11 +481,10 @@ public class MainActivity extends Activity {
                     chords.clear();
                     chords.addAll(MusicTheory.preset(which));
                     selectedIdx = 0;
-                    boolean wantMinor = MusicTheory.PRESET_NAMES[which].startsWith("Minor")
-                            || MusicTheory.PRESET_NAMES[which].startsWith("Andalusian");
-                    if (wantMinor != minor) {
-                        minor = wantMinor;
-                        if (modeSpinnerRef != null) modeSpinnerRef.setSelection(minor ? 1 : 0, false);
+                    int wantMode = MusicTheory.presetMode(which);
+                    if (wantMode != mode) {
+                        mode = wantMode;
+                        if (modeSpinnerRef != null) modeSpinnerRef.setSelection(mode, false);
                     }
                     restartIfPlaying();
                     refreshAll();
@@ -493,12 +508,13 @@ public class MainActivity extends Activity {
         int[][] voicings = new int[n][];
         int[] bars = new int[n];
         for (int i = 0; i < n; i++) {
-            voicings[i] = MusicTheory.voicing(keyPc, minor, chords.get(i));
+            voicings[i] = metal ? MusicTheory.powerVoicing(keyPc, mode, chords.get(i))
+                    : MusicTheory.voicing(keyPc, mode, chords.get(i));
             bars[i] = chords.get(i).bars;
         }
         engine.metronomeOn = metronome;
         engine.strumStyle = strumStyle;
-        engine.start(new AudioEngine.Song(bpm, countIn, voicings, bars));
+        engine.start(new AudioEngine.Song(bpm, countIn, metal, voicings, bars));
         playing = true;
         playingIdx = -1;
         lastBeatShown = -99;
@@ -586,10 +602,18 @@ public class MainActivity extends Activity {
             return;
         }
         MusicTheory.Chord next = chords.get(nextIdx);
-        int[] pcs = MusicTheory.chordPcs(keyPc, minor, next);
+        int[] pcs = MusicTheory.chordPcs(keyPc, mode, next);
         int root = pcs[0];
         int target = pcs[Math.min(cueNote - 1, pcs.length - 1)];
         fretboard.setCue(target, MusicTheory.intervalLabel(root, target));
+    }
+
+    private String name(MusicTheory.Chord c) {
+        return metal ? MusicTheory.powerName(keyPc, mode, c) : MusicTheory.chordName(keyPc, mode, c);
+    }
+
+    private String keyName() {
+        return MusicTheory.NOTE_NAMES[keyPc] + " " + MusicTheory.MODE_SHORT[mode];
     }
 
     private void showBeat(int b) {
@@ -618,11 +642,14 @@ public class MainActivity extends Activity {
     private void loadState() {
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
         keyPc = p.getInt("key", 9);
-        minor = p.getBoolean("minor", true);
+        mode = p.getInt("mode", p.getBoolean("minor", true) ? MusicTheory.AEOLIAN : MusicTheory.IONIAN);
+        if (mode < 0 || mode > 6) mode = MusicTheory.AEOLIAN;
         bpm = p.getInt("bpm", 80);
         metronome = p.getBoolean("metronome", true);
         countIn = p.getBoolean("countIn", true);
         strumStyle = p.getInt("strum", AudioEngine.STRUM_HALF);
+        if (strumStyle < 0 || strumStyle > AudioEngine.STRUM_EIGHTHS) strumStyle = AudioEngine.STRUM_HALF;
+        metal = p.getBoolean("metal", false);
         pentatonic = p.getBoolean("pent", true);
         position = p.getInt("position", -1);
         numberFromChord = p.getBoolean("numChord", true);
@@ -640,7 +667,8 @@ public class MainActivity extends Activity {
     private void saveState() {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putInt("key", keyPc)
-                .putBoolean("minor", minor)
+                .putInt("mode", mode)
+                .putBoolean("metal", metal)
                 .putInt("bpm", bpm)
                 .putBoolean("metronome", metronome)
                 .putBoolean("countIn", countIn)

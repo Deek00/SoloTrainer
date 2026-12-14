@@ -24,7 +24,7 @@ public class FretboardView extends View {
     public static final int COLOR_CUE = Color.parseColor("#00E676");
 
     private int keyPc = 9;
-    private boolean minor = true;
+    private int mode = MusicTheory.AEOLIAN;
     private boolean pentatonic = true;
     private int position = -1;
     private int[] chordPcs = null;
@@ -51,9 +51,9 @@ public class FretboardView extends View {
         smallText.setTextSize(11 * density);
     }
 
-    public void setKey(int keyPc, boolean minor) {
+    public void setKey(int keyPc, int mode) {
         this.keyPc = keyPc;
-        this.minor = minor;
+        this.mode = mode;
         invalidate();
     }
 
@@ -107,7 +107,7 @@ public class FretboardView extends View {
         c.drawRect(nutX, boardTop - rh * 0.4f, right, boardBottom + rh * 0.4f, fillPaint);
 
         // position window shading
-        List<int[]> windows = MusicTheory.positionWindows(keyPc, minor, pentatonic, position, MAX_FRET);
+        List<int[]> windows = MusicTheory.positionWindows(keyPc, mode, pentatonic, position, MAX_FRET);
         if (windows != null) {
             fillPaint.setColor(Color.parseColor("#3D3326"));
             for (int[] w : windows) {
@@ -150,7 +150,7 @@ public class FretboardView extends View {
         }
 
         // notes
-        boolean[] scale = MusicTheory.soloScale(keyPc, minor, pentatonic);
+        boolean[] scale = MusicTheory.soloScale(keyPc, mode, pentatonic);
         boolean[] chord = new boolean[12];
         if (chordPcs != null) for (int p : chordPcs) chord[p] = true;
         float radius = Math.min(cw, rh) * 0.40f;
@@ -191,7 +191,7 @@ public class FretboardView extends View {
                 String label = isCue && cueLabel != null ? cueLabel
                         : (numberFromChord && chordRoot >= 0)
                         ? MusicTheory.intervalLabel(chordRoot, pc)
-                        : MusicTheory.degreeLabel(keyPc, minor, pc);
+                        : MusicTheory.degreeLabel(keyPc, mode, pc);
                 c.drawText(label, x, y + textPaint.getTextSize() * 0.35f, textPaint);
             }
         }

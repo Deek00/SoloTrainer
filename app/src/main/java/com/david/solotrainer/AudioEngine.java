@@ -20,19 +20,22 @@ public class AudioEngine {
     public static final int STRUM_BAR = 0;     // beat 1 only
     public static final int STRUM_HALF = 1;    // beats 1 and 3
     public static final int STRUM_EVERY = 2;   // every beat
+    public static final int STRUM_EIGHTHS = 3; // 8th-note chugs
 
     /** Immutable description of what to play. */
     public static final class Song {
         public final int bpm;
         public final boolean countIn;
+        public final boolean metal;
         public final int[][] voicings;
         public final int[] chordStartBeat;
         public final int[] chordBeats;
         public final int totalBeats;
 
-        public Song(int bpm, boolean countIn, int[][] voicings, int[] bars) {
+        public Song(int bpm, boolean countIn, boolean metal, int[][] voicings, int[] bars) {
             this.bpm = bpm;
             this.countIn = countIn;
+            this.metal = metal;
             this.voicings = voicings;
             int n = bars.length;
             chordStartBeat = new int[n];
@@ -148,6 +151,8 @@ public class AudioEngine {
     private int clickPos = 0;
     private double clickFreq = 1000;
     private float clickAmp = 0;
+    private float lastClick = 0;
+    private float toneState = 0;
 
     private void render(AudioTrack t, Song s) {
         for (int i = 0; i < MAX_VOICES; i++) voices[i] = new Voice();
@@ -159,6 +164,8 @@ public class AudioEngine {
         long frame = 0;
         long beat = 0;
         long nextBeatFrame = 0;
+        long half = 1;
+        long nextHalfFrame = Math.round(fpb / 2);
 
         while (running) {
             for (int i = 0; i < block; i++) {
@@ -167,10 +174,15 @@ public class AudioEngine {
                     beat++;
                     nextBeatFrame = Math.round(beat * fpb);
                 }
+                if (frame >= nextHalfFrame) {
+                    onOffbeat(s, half / 2, frame);
+                    half += 2;
+                    nextHalfFrame = Math.round(half * fpb / 2);
+                }
                 // trigger pending onsets
                 for (int p = 0; p < pendCount; ) {
                     if (pendFrame[p] <= frame) {
-                        pluck(pendMidi[p], pendAmp[p]);
+                        pluck(pendMidi[p], pendAmp[p], s.metal);
                         pendCount--;
                         pendFrame[p] = pendFrame[pendCount];
                         pendMidi[p] = pendMidi[pendCount];
@@ -182,14 +194,25 @@ public class AudioEngine {
                 float mix = 0f;
                 for (Voice v : voices) if (v.active) mix += v.next();
                 mix *= chordVolume * 0.35f;
+                lastClick = 0f;
                 if (clickLeft > 0) {
                     double tt = clickPos / (double) SAMPLE_RATE;
-                    mix += (float) (Math.sin(2 * Math.PI * clickFreq * tt) * Math.exp(-tt / 0.012) * clickAmp);
+                    lastClick = (float) (Math.sin(2 * Math.PI * clickFreq * tt) * Math.exp(-tt / 0.012) * clickAmp);
+                    mix += lastClick;
                     clickPos++;
                     clickLeft--;
                 }
-                // soft clip
-                buf[i] = (float) Math.tanh(mix);
+                if (s.metal) {
+                    // distortion on the guitar only, then add the click clean
+                    float click = lastClick;
+                    float dry = mix - click;
+                    float dist = (float) Math.tanh(dry * 9f) * 0.33f;
+                    toneState += 0.4f * (dist - toneState); // tame the fizz
+                    buf[i] = toneState + click;
+                } else {
+                    // soft clip
+                    buf[i] = (float) Math.tanh(mix);
+                }
                 frame++;
             }
             int w = t.write(buf, 0, block, AudioTrack.WRITE_BLOCKING);
@@ -212,20 +235,33 @@ public class AudioEngine {
         boolean strum = pos[1] == 0
                 || (style == STRUM_BAR && beatInBar == 0)
                 || (style == STRUM_HALF && (beatInBar == 0 || beatInBar == 2))
-                || style == STRUM_EVERY;
+                || style == STRUM_EVERY
+                || style == STRUM_EIGHTHS;
         if (!strum) return;
-        int[] notes = s.voicings[pos[0]];
-        boolean accent = beatInBar == 0;
-        int spread = (int) (SAMPLE_RATE * 0.014); // ~14ms between strings
+        queueStrum(s, pos[0], frame, beatInBar == 0 ? 1.0f : 0.7f);
+    }
+
+    /** The "and" between beats: only used for 8th-note chugs. */
+    private void onOffbeat(Song s, long beat, long frame) {
+        if (strumStyle != STRUM_EIGHTHS) return;
+        int[] pos = s.position(beat);
+        if (pos[0] < 0) return;
+        queueStrum(s, pos[0], frame, 0.6f);
+    }
+
+    private void queueStrum(Song s, int chordIdx, long frame, float level) {
+        int[] notes = s.voicings[chordIdx];
+        boolean accent = level >= 1.0f;
+        int spread = (int) (SAMPLE_RATE * (s.metal ? 0.004 : 0.014)); // strings a few ms apart
         for (int i = 0; i < notes.length && pendCount < pendFrame.length; i++) {
             pendFrame[pendCount] = frame + (long) i * spread;
             pendMidi[pendCount] = notes[i];
-            pendAmp[pendCount] = (accent ? 1.0f : 0.7f) * (i == 0 ? 1.0f : 0.8f);
+            pendAmp[pendCount] = (accent ? 1.0f : level) * (i == 0 ? 1.0f : 0.8f);
             pendCount++;
         }
     }
 
-    private void pluck(int midi, float amp) {
+    private void pluck(int midi, float amp, boolean metal) {
         // reuse a voice already playing this pitch, else a free one, else the quietest
         Voice target = null;
         for (Voice v : voices) if (v.active && v.midi == midi) { target = v; break; }
@@ -234,7 +270,7 @@ public class AudioEngine {
             target = voices[0];
             for (Voice v : voices) if (v.age > target.age) target = v;
         }
-        target.start(midi, amp, rnd);
+        target.start(midi, amp, rnd, metal, strumStyle == STRUM_EIGHTHS);
     }
 
     /** Karplus-Strong plucked string with fractional-delay all-pass tuning. */
@@ -251,7 +287,7 @@ public class AudioEngine {
         float level;
         int silentCount;
 
-        void start(int midi, float amp, Random rnd) {
+        void start(int midi, float amp, Random rnd, boolean metal, boolean strumChug) {
             this.midi = midi;
             double freq = 440.0 * Math.pow(2, (midi - 69) / 12.0);
             double period = SAMPLE_RATE / freq - 0.5; // averaging filter adds half a sample
@@ -270,7 +306,11 @@ public class AudioEngine {
                 buf[i] = prev * amp;
             }
             idx = 0;
-            decay = midi < 52 ? 0.9985f : 0.997f;
+            if (metal) {
+                decay = strumChug ? 0.985f : 0.996f; // shorter, palm-muted feel on chugs
+            } else {
+                decay = midi < 52 ? 0.9985f : 0.997f;
+            }
             level = 1f;
             silentCount = 0;
             age = 0;
